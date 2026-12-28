@@ -1,7 +1,7 @@
 // src/ui/rows.test.tsx
 import { describe, expect, test } from "bun:test";
 import { Box, Text } from "ink";
-import { render } from "ink-testing-library";
+import { cleanup, render } from "ink-testing-library";
 import type { ReactNode } from "react";
 import { makeDiff } from "../tools/diff";
 import { BLINK_MS, BlinkingDot } from "./BlinkingDot";
@@ -81,6 +81,8 @@ describe("TodoList", () => {
 
 describe("BlinkingDot", () => {
   test("blinks on a shared clock and keeps its width", async () => {
+    // Test files share modules: a dot another test left mounted would keep the shared clock running mid-phase.
+    cleanup();
     const r = render(
       <Box>
         <BlinkingDot glyph="X" />

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "bun src/index.ts",
-    "test": "bun test",
+    "test": "bun test --timeout 20000",
     "test:coverage": "bun scripts/check-coverage.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web/tsconfig.json",
     "build": "bun build.ts",

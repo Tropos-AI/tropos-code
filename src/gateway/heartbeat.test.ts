@@ -125,7 +125,8 @@ test("a due run with something to say messages the owner once and records it; as
   expect(h.delivered).toEqual([["telegram:42", "🔔 The digest job failed."]]);
   expect(h.session.answers[0]!.answer.kind).toBe("deny");
   expect(h.session.cleared).toBe(1);
-  const state = await readHeartbeatState(home);
+  // Read at the test's own date: sends older than 7 days are dropped.
+  const state = await readHeartbeatState(home, at(10));
   expect(state.sent).toHaveLength(1);
   expect(state.lastRunAt).toBe(at(10).getTime());
   // Another tick the same day: not yet (and capped), so no second session.

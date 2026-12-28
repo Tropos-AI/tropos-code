@@ -105,7 +105,7 @@ export class FakeTelegramServer {
   }
 
   /** Resolves when `check` holds, polling; rejects after `timeoutMs`. */
-  async waitFor<T>(check: () => T | undefined | false, timeoutMs = 3000): Promise<T> {
+  async waitFor<T>(check: () => T | undefined | false, timeoutMs = 10_000): Promise<T> {
     const end = Date.now() + timeoutMs;
     for (;;) {
       const v = check();

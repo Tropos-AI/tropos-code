@@ -140,9 +140,14 @@ describe("tcode gateway", () => {
     try {
       const runner = { exec: async (cmd: string) => (cmd === "lsof" ? { code: 0, stdout: "p999\ncnode\n", stderr: "" } : { code: null, stdout: "", stderr: "", error: "none" }) };
       const g = start([], { seams: { webPort: blocker.port!, runner } });
-      await Bun.sleep(400);
+      // Wait for the state file, written once the port has been tried, instead of a fixed time.
+      const deadline = Date.now() + 10_000;
+      let state = await readGatewayState(join(dir, "home"));
+      while (!state && Date.now() < deadline) {
+        await Bun.sleep(10);
+        state = await readGatewayState(join(dir, "home"));
+      }
       expect(g.err.join("")).toContain("is in use by node (pid 999)");
-      const state = await readGatewayState(join(dir, "home"));
       expect(state?.webProblem).toContain("is in use by node (pid 999)");
       expect(state?.webPort).toBeUndefined();
       expect(g.url()).toBeUndefined();
