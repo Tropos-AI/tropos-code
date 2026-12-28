@@ -3,7 +3,7 @@
 A snapshot taken by hand on 2026-12-28 (macOS, Bun 1.4.0). The live state of `main` is the CI badge in the README.
 
 - **Typecheck:** passes (main and web).
-- **Tests:** 6,464 pass, 0 fail, 4 skipped, in 457 files.
+- **Tests:** 6,466 pass, 0 fail, 4 skipped, in 457 files.
 - **Not run for this snapshot:** the coverage check, the Playwright screenshots, and Linux (CI covers Linux).
 
 ## Open
