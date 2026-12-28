@@ -9,8 +9,8 @@
 //
 // Residuals: `--share-net` keeps the host's network namespace, so abstract Unix sockets (no path to mask) stay
 // reachable; and a project at `~` makes the host caches under it writable through the project bind.
-import { lstatSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { isInside } from "../paths";
 import { ConfinementError, requireLinkedGitDirsOutsideWritable, type ConfinementPaths } from "./confinement-paths";
 import { findNestedGitDirs } from "./git-integrity";
@@ -20,16 +20,35 @@ export function hostServicePaths(uid: number): string[] {
   return [`/run/user/${uid}`, "/run/docker.sock", "/var/run/docker.sock", "/run/dbus", "/var/run/dbus"];
 }
 
-/** Masks for the host services that exist: a directory gets an empty tmpfs, a socket or file /dev/null. */
+/** The path with every link resolved. Not realpath on the path itself: Bun opens the file for it, which a socket refuses. */
+function realPlace(path: string): string {
+  for (let hops = 0; hops < 40; hops++) {
+    const place = join(realpathSync(dirname(path)), basename(path));
+    if (!lstatSync(place).isSymbolicLink()) return place;
+    path = resolve(dirname(place), readlinkSync(place));
+  }
+  throw new ConfinementError(`${path} can't be hidden from the sandbox: too many links.`);
+}
+
+/**
+ * Masks for the host services that exist: a directory gets an empty tmpfs, a socket or file /dev/null. Each is masked
+ * once, at its real path, which hides it under every name: /var/run is a link to /run, and bwrap 0.9 (Ubuntu 24.04)
+ * can't mount through it, so no command would start.
+ */
 export function hostServiceMasks(candidates: readonly string[]): string[] {
   const args: string[] = [];
-  for (const path of candidates) {
+  const masked = new Set<string>();
+  for (const candidate of candidates) {
     let info: ReturnType<typeof statSync>;
     try {
-      info = statSync(path);
+      info = statSync(candidate);
     } catch {
       continue; // absent: nothing to reach
     }
+    // Outside the try: a service that exists but can't be resolved must stop the command, not go unmasked.
+    const path = realPlace(candidate);
+    if (masked.has(path)) continue;
+    masked.add(path);
     args.push(...(info.isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]));
   }
   return args;
@@ -50,17 +69,19 @@ export function bwrapArgs(paths: ConfinementPaths, cwd: string): string[] {
   for (const dir of paths.writable) if (exists(dir)) args.push("--bind", dir, dir);
 
   const secrets = paths.deniedReads.filter(exists);
-  for (const secret of secrets) args.push(...hide(secret));
+  const carveOuts = paths.readCarveOuts.filter((dir) => exists(dir) && dir !== project);
+  // What is mounted back inside a hidden folder needs its mount point made before that folder turns read-only.
+  const mountedBack = [paths.cacheDir, ...carveOuts, project].filter(exists);
+  for (const secret of secrets) args.push(...hide(secret, mountedBack));
   // The cache lives inside the now-hidden ~/.tropos; rebind it writable, and the default project readable.
   if (exists(paths.cacheDir)) args.push("--bind", paths.cacheDir, paths.cacheDir);
-  const carveOuts = paths.readCarveOuts.filter((dir) => exists(dir) && dir !== project);
   for (const dir of carveOuts) args.push("--ro-bind", dir, dir);
 
   args.push("--bind", project, project);
   // The project bind brings back what lies beneath it: secrets inside the project (a project at ~) are hidden again,
   // and a cache or workspace nested in a hidden secret is reopened.
   const reopened = secrets.filter((secret) => secret !== project && isInside(secret, project));
-  for (const secret of reopened) args.push(...hide(secret));
+  for (const secret of reopened) args.push(...hide(secret, mountedBack));
   if (reopened.length > 0 && isInside(paths.cacheDir, project) && exists(paths.cacheDir)) args.push("--bind", paths.cacheDir, paths.cacheDir);
   for (const dir of carveOuts) if (reopened.some((secret) => isInside(dir, secret))) args.push("--ro-bind", dir, dir);
   // Other projects' .env files, after the carve-outs: the default project is usually one of them.
@@ -115,9 +136,11 @@ export function bwrapArgs(paths: ConfinementPaths, cwd: string): string[] {
 
 type Kind = "file" | "dir";
 
-/** Hide a secret: an empty read-only tmpfs over a dir, /dev/null over a file. */
-function hide(path: string): string[] {
-  return statSync(path).isDirectory() ? ["--tmpfs", path, "--remount-ro", path] : ["--ro-bind", "/dev/null", path];
+/** Hide a secret: an empty read-only tmpfs over a dir (but for the mount points inside it), /dev/null over a file. */
+function hide(path: string, mountedBack: readonly string[] = []): string[] {
+  if (!statSync(path).isDirectory()) return ["--ro-bind", "/dev/null", path];
+  const mountPoints = mountedBack.filter((dir) => dir !== path && isInside(dir, path)).flatMap((dir) => ["--dir", dir]);
+  return ["--tmpfs", path, ...mountPoints, "--remount-ro", path];
 }
 
 /** Read-only: an existing path onto itself; a missing one as an empty placeholder (bwrap creates the mount point). */

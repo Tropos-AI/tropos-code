@@ -25,6 +25,8 @@ const paths = (p = project) => confinementPaths({ project: p, home: join(userHom
 const at = (args: string[], ...seq: string[]) => args.findIndex((_, i) => seq.every((s, j) => args[i + j] === s));
 const ro = (p: string) => ["--ro-bind", p, p];
 const emptyDir = (p: string) => ["--tmpfs", p, "--remount-ro", p];
+/** Hidden like emptyDir, with mount points made inside it first: bwrap can't make one once the folder is read-only. */
+const emptyDirWith = (p: string, ...inside: string[]) => ["--tmpfs", p, ...inside.flatMap((d) => ["--dir", d]), "--remount-ro", p];
 const nullFile = (p: string) => ["--ro-bind", "/dev/null", p];
 
 test("the namespace is fresh with only inet networking and the root read-only", () => {
@@ -49,6 +51,9 @@ test("host-service masks: a socket gets /dev/null bound over it", () => {
   const server = Bun.listen({ unix: sock, socket: { data() {} } });
   try {
     expect(hostServiceMasks([sock])).toEqual(["--ro-bind", "/dev/null", sock]);
+    // A link to the socket itself, as rootless Docker sets up.
+    symlinkSync("docker.sock", join(svc, "linked.sock"));
+    expect(hostServiceMasks([join(svc, "linked.sock"), sock])).toEqual(["--ro-bind", "/dev/null", sock]);
   } finally {
     server.stop(true);
   }
@@ -57,6 +62,16 @@ test("host-service masks: a socket gets /dev/null bound over it", () => {
 test("host-service masks: a plain file gets /dev/null; a missing path is skipped", () => {
   writeFileSync(join(svc, "file"), "");
   expect(hostServiceMasks([join(svc, "file"), join(svc, "missing")])).toEqual(["--ro-bind", "/dev/null", join(svc, "file")]);
+});
+
+test("host-service masks: a path through a link is masked once, at its real place (bwrap 0.9 can't mount through /var/run -> /run)", () => {
+  const run = join(svc, "run");
+  mkdirSync(join(run, "dbus"), { recursive: true });
+  writeFileSync(join(run, "docker.sock"), "");
+  symlinkSync(run, join(svc, "var-run"));
+  const both = ["docker.sock", "dbus"].flatMap((name) => [join(run, name), join(svc, "var-run", name)]);
+  expect(hostServiceMasks(both)).toEqual(["--ro-bind", "/dev/null", join(run, "docker.sock"), "--tmpfs", join(run, "dbus")]);
+  expect(hostServiceMasks([join(svc, "var-run", "docker.sock")])).toEqual(["--ro-bind", "/dev/null", join(run, "docker.sock")]);
 });
 
 test("the project is bound after the secrets are hidden and the cache is rebound; protections come last", () => {
@@ -72,7 +87,9 @@ test("the project is bound after the secrets are hidden and the cache is rebound
   const carve = at(args, ...ro(join(userHome, ".tropos", "workspace")));
   expect(at(args, ...ro(join(userHome, ".tropos", "worktrees")))).toBe(-1); // absent: nothing to carve out
   const projectBind = at(args, "--bind", project, project);
-  expect(at(args, ...emptyDir(join(userHome, ".tropos")))).toBeLessThan(cache);
+  const hidden = at(args, ...emptyDirWith(join(userHome, ".tropos"), c.cacheDir, join(userHome, ".tropos", "workspace")));
+  expect(hidden).toBeGreaterThan(0);
+  expect(hidden).toBeLessThan(Math.min(cache, carve));
   expect(ssh).toBeLessThan(projectBind);
   expect(cache).toBeLessThan(projectBind);
   expect(carve).toBeLessThan(projectBind);
@@ -210,7 +227,7 @@ test("a project that holds the user's home hides the secrets again after binding
   const after = args.slice(projectBind);
   expect(at(after, ...emptyDir(join(userHome, ".ssh")))).toBeGreaterThan(0);
   expect(at(after, ...nullFile(join(userHome, ".netrc")))).toBeGreaterThan(0);
-  const tropos = at(after, ...emptyDir(join(userHome, ".tropos")));
+  const tropos = at(after, ...emptyDirWith(join(userHome, ".tropos"), c.cacheDir, join(userHome, ".tropos", "workspace")));
   expect(tropos).toBeGreaterThan(0);
   expect(at(after.slice(tropos), ...ro(join(userHome, ".tropos", "workspace")))).toBeGreaterThan(0);
   expect(at(after.slice(tropos), "--bind", c.cacheDir, c.cacheDir)).toBeGreaterThan(0);
