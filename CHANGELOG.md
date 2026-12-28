@@ -18,6 +18,8 @@ Each release's notes on GitHub are its section of this file.
 
 ### Fixed
 
+- On Linux, a chat's commands run in the `bwrap` sandbox: it could not start, because it made `~/.tropos` read-only
+  before mounting the sandbox's cache in it and, with Docker on Ubuntu 24.04, because `/var/run` is a link.
 - In the terminal, bold text, italics and code inside a list now show as formatting instead of `**` and backticks,
   and a long list item wraps under its own text instead of being cut wherever the window ends.
 
