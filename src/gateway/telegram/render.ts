@@ -162,7 +162,7 @@ export function turnEndNote(reason: TurnEndReason): string | undefined {
     case "aborted":
       return "Stopped.";
     case "max_turns":
-      return "Stopped: reached the turn limit.";
+      return "Stopped: reached the turn limit. Say \"continue\" to go on.";
     case "max_tokens":
       return "(The answer was cut off at the output limit.)";
     case "context_exceeded":

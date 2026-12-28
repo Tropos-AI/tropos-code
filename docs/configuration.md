@@ -100,6 +100,7 @@ hold the Telegram bot token, and no chat can write it. A missing file means the 
 | `chat.autonomy` | `ask` \| `balanced` \| `autonomous` | `balanced` | How freely chats act. See [Autonomy](autonomy-and-sandbox.md) |
 | `chat.backend` | `host` \| `docker` | `host` | Where a chat's commands run: this computer inside its sandbox, or Docker |
 | `chat.allowUnconfined` | boolean | unset | You accept that, with no `sandbox-exec` or `bwrap`, chat commands run unconfined |
+| `chat.maxSteps` | integer 1–10000 | unset (200) | Steps (model replies) one message may take in a chat, the dashboard or a scheduled job before it stops; say "continue" to go on |
 | `sandbox.image` | string | `alpine:3.22` | The Docker image |
 | `sandbox.network` | `none` \| `bridge` | `none` | Docker network access |
 | `sandbox.memory` | string | `1g` | Docker memory limit |

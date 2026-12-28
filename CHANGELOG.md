@@ -11,6 +11,10 @@ Each release's notes on GitHub are its section of this file.
 - Tropos Code can be installed with Homebrew: `brew install tropos-ai/tap/tcode`. Homebrew keeps that install up to
   date (`brew upgrade tcode`), the background service follows each upgrade once nothing is running, and `tcode
   update` and `tcode rollback` say to use `brew` instead.
+- Long conversations keep going on every provider: where the provider doesn't shorten them itself (all but Anthropic),
+  Tropos summarises the earlier part and continues, instead of stopping when the model's context is full.
+- One message to a chat, the dashboard or a scheduled job stops after 200 steps, so a loop can't keep spending; say
+  "continue" to go on. `chat.maxSteps` in `gateway.json` changes the limit.
 
 ### Fixed
 

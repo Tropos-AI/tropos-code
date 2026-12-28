@@ -43,6 +43,12 @@ describe("parseModelId", () => {
   });
 });
 
+test("Anthropic APIs compact long conversations themselves; for every other API the agent does", () => {
+  const router = new ProviderRouter({ home: dir, env: {}, settings: { mine: { baseURL: "https://a.example", api: "anthropic" }, other: { baseURL: "https://b.example" } } });
+  expect([router.compactAt("claude-opus-5-5"), router.compactAt("mine/x")]).toEqual([null, null]);
+  for (const id of ["openai/x", "gemini/x", "ollama/x", "other/x"]) expect(router.compactAt(id)).toBeGreaterThan(0);
+});
+
 test("clampEffort picks the closest level at or below, else the lowest", () => {
   expect(clampEffort("xhigh", ["low", "high", "max"])).toBe("high");
   expect(clampEffort("medium", ["low", "high", "max"])).toBe("low");

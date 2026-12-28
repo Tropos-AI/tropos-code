@@ -27,7 +27,7 @@ import { loginCodesFor } from "../web/login-codes";
 import { localDashboardUrl, remoteHostHeader, remoteUrl } from "../web/links";
 import { startWebServer, type RunningWebServer } from "../web/server";
 import { untilSignal } from "../web/serve";
-import { GatewayConfigError, loadGatewayConfig, telegramToken, gatewayDir, type GatewayConfig } from "./config";
+import { DEFAULT_CHAT_STEPS, GatewayConfigError, loadGatewayConfig, telegramToken, gatewayDir, type GatewayConfig } from "./config";
 import { effectiveAutonomy, ensureChatSettings, lowerAutonomy, pinnedTestCommands, sessionAutonomy } from "./autonomy";
 import { chatBackend } from "./chat-exec";
 import { createChatWorktrees, isGuestJobKey, workdirForSession, worktreeContext } from "./chat-worktrees";
@@ -439,6 +439,7 @@ async function runLockedGateway(run: GatewayRun): Promise<number> {
       // Only the owner's chats learn; a guest's chat is not material for the owner's memory.
       learn: role === "owner",
       ownsExtensions: false,
+      maxSteps: live.chat.maxSteps ?? DEFAULT_CHAT_STEPS,
     });
     // The dashboard's Agents page shows this chat's turns as "Telegram", "Scheduled" …
     const host = new WebHost(runtime, { chat: chatLabel(key, role) });
@@ -596,6 +597,7 @@ async function runLockedGateway(run: GatewayRun): Promise<number> {
             theme: DARK,
             source: resume ? "resume" : "startup",
             ownsExtensions: false,
+            maxSteps: live.chat.maxSteps ?? DEFAULT_CHAT_STEPS,
           });
           // The context is held for as long as this runtime lives: a reload's swap and the host's shutdown both end it.
           const shutdown = runtime.shutdown;

@@ -188,6 +188,7 @@ export function makeAgent(
     ui: AgentUi;
     toolContext: Omit<ToolContext, "signal">;
     maxTurns?: number;
+    maxTurnsHint?: string;
     hooks?: HookRunner;
     /** One-shot context for the first turn, such as SessionStart hook output. */
     pending?: { take(): string | null };
@@ -344,6 +345,7 @@ export function makeAgent(
           .catch(() => {}),
       toolContext: opts.toolContext,
       maxTurns: opts.maxTurns,
+      maxTurnsHint: opts.maxTurnsHint,
       emit: (event) => {
         // A save the agent made itself: say so once it is done, whoever approved it.
         if (event.type === "tool_start" && STORE_TOOL_NAMES.has(event.name)) storeInputs.set(event.id, event.input);
@@ -666,6 +668,8 @@ export async function createRuntime(
      * MCP servers, language servers and search index under the others. Default true.
      */
     ownsExtensions?: boolean;
+    /** Model steps one message may take (the gateway's `chat.maxSteps`); no limit when unset. */
+    maxSteps?: number;
     /** One-off lines `start` shows as info, e.g. that this repo was just added to the projects. */
     startNotices?: string[];
   },
@@ -758,6 +762,8 @@ export async function createRuntime(
         pending,
         interactive: init.interactive ?? true,
         learn: init.learn,
+        maxTurns: init.maxSteps,
+        maxTurnsHint: 'Say "continue" to go on (chat.maxSteps in gateway.json sets the limit).',
         onLearning: (loop) => {
           learning = loop;
         },

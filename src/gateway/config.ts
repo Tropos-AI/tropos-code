@@ -53,6 +53,9 @@ export const PROACTIVE_DEFAULTS = { activeHours: { start: "09:00", end: "21:00" 
 
 const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "a time like 09:00");
 
+/** Steps (model replies) one message may take in a chat before it stops and says so: a guard against a loop, far above normal work. */
+export const DEFAULT_CHAT_STEPS = 200;
+
 const schema = z.object({
   /** The projects chats can work in besides the built-in `default`; each is the only directory its sessions can touch. */
   projects: z.array(projectSchema).default([]),
@@ -69,6 +72,8 @@ const schema = z.object({
       backend: z.enum(["host", "docker"]).default("host"),
       /** The owner accepted that, with no sandbox-exec or bwrap, chat commands run unconfined as them. */
       allowUnconfined: z.boolean().optional(),
+      /** Steps one message may take; unset is DEFAULT_CHAT_STEPS. */
+      maxSteps: z.number().int().min(1).max(10_000).optional(),
     })
     .default({ autonomy: "balanced", backend: "host" }),
   /** Minutes without a message before a chat's session (and its container) is closed. */

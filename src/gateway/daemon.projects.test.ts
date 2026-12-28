@@ -1,7 +1,7 @@
 // src/gateway/daemon.projects.test.ts — projects and services in the running gateway: Telegram and the model are fakes.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { realpathSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FakeModel, reply, textBlock, toolUseBlock, type Step } from "../../test/helpers/fake-model";
 import { FakeTelegramServer } from "../../test/helpers/telegram-fake-server";
@@ -459,6 +459,20 @@ describe.skipIf(Bun.which("git") === null)("worktrees in chats", () => {
 });
 
 describe("projects in chats", () => {
+  test("a chat's message stops at chat.maxSteps and says how to go on", async () => {
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, "gateway.json"), JSON.stringify({ chat: { autonomy: "balanced", backend: "host", maxSteps: 2 } }));
+    const again = () => reply([toolUseBlock(crypto.randomUUID(), "TodoWrite", { todos: [] })], "tool_use");
+    const gw = startGateway([again, again, () => reply([textBlock("never sent")])]);
+    await server.waitFor(() => server.commands.length > 0);
+    await pairChat();
+    server.pushMessage(CHAT, CHAT, "loop");
+    await server.waitFor(() => server.textsTo(CHAT).some((t) => t.includes("turn limit")));
+    expect(server.textsTo(CHAT).join("\n")).not.toContain("never sent");
+    gw.stop();
+    expect(await gw.done).toBe(0);
+  });
+
   test("a chat starts in the default project, /project lists, /project <id> switches, and each project keeps its session", async () => {
     await mkdir(home, { recursive: true });
     await addProject(home, { path: join(dir, "app"), name: "App" }, { userHome: join(dir, "nobody") });
