@@ -10,7 +10,15 @@ export async function makeTmpDir(prefix = "tropos-test-"): Promise<string> {
 }
 
 export async function removeDir(dir: string): Promise<void> {
-  await rm(dir, { recursive: true, force: true });
+  // A container that just stopped may still be letting go of its files (ENOTEMPTY on Docker Desktop).
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await rm(dir, { recursive: true, force: true });
+    } catch (err) {
+      if (attempt >= 20 || (err as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw err;
+      await Bun.sleep(50);
+    }
+  }
 }
 
 /** A parent for fixtures that must lie outside the sandbox's always-writable /tmp (on Linux, tmpdir() is /tmp). */
