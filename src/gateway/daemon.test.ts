@@ -45,6 +45,17 @@ describe("dockerCheck", () => {
   });
 });
 
+/** Waits until the gateway has saved its state and printed its projects, not a fixed time. */
+async function started(g: { out: string[]; err: string[] }): Promise<Awaited<ReturnType<typeof readGatewayState>>> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const state = await readGatewayState(join(dir, "home"));
+    if (state && g.out.join("").includes("projects: ")) return state;
+    await Bun.sleep(10);
+  }
+  throw new Error(`the gateway didn't start: ${g.err.join("")}`);
+}
+
 describe("tcode gateway", () => {
   const start = (extra: string[] = [], over: { cwd?: string; seams?: NonNullable<GatewayRun["seams"]> } = {}) => {
     const out: string[] = [];
@@ -140,9 +151,8 @@ describe("tcode gateway", () => {
     try {
       const runner = { exec: async (cmd: string) => (cmd === "lsof" ? { code: 0, stdout: "p999\ncnode\n", stderr: "" } : { code: null, stdout: "", stderr: "", error: "none" }) };
       const g = start([], { seams: { webPort: blocker.port!, runner } });
-      await Bun.sleep(400);
+      const state = await started(g);
       expect(g.err.join("")).toContain("is in use by node (pid 999)");
-      const state = await readGatewayState(join(dir, "home"));
       expect(state?.webProblem).toContain("is in use by node (pid 999)");
       expect(state?.webPort).toBeUndefined();
       expect(g.url()).toBeUndefined();
@@ -271,7 +281,7 @@ describe("tcode gateway", () => {
 
   test("needs no workspace: it creates ~/.tropos/workspace with a .git and a README, and doesn't warn about it", async () => {
     const run = start(["--no-web"]);
-    await Bun.sleep(400);
+    await started(run);
     const workspace = join(dir, "home", "workspace");
     expect((await stat(workspace)).isDirectory()).toBe(true);
     if (Bun.which("git")) expect((await stat(join(workspace, ".git"))).isDirectory()).toBe(true);
@@ -285,7 +295,7 @@ describe("tcode gateway", () => {
   test("--workspace is a one-off project named cwd; it warns when it has no .git, and isn't saved", async () => {
     await mkdir(join(dir, "project"));
     const plain = start(["--no-web", "--workspace", join(dir, "project")]);
-    await Bun.sleep(300);
+    await started(plain);
     expect(plain.err.join("")).toContain("is not a git repository");
     expect(plain.out.join("")).toContain("projects: default, cwd (default: cwd)");
     plain.stop();
@@ -294,7 +304,7 @@ describe("tcode gateway", () => {
 
     await mkdir(join(dir, "project", ".git"));
     const repo = start(["--no-web", "--workspace", join(dir, "project")]);
-    await Bun.sleep(300);
+    await started(repo);
     expect(repo.err.join("")).not.toContain("not a git repository");
     repo.stop();
     await repo.done;

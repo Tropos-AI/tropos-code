@@ -7,16 +7,22 @@ import { errorText } from "../error-text";
 import type { Message, Model } from "../api/model";
 import { contextTokens, messageCostUsd } from "../api/pricing";
 import { MalformedToolCallError } from "../providers/chat";
+import { isContextOverflow } from "../providers/chat-model";
 import type { Effort, Mode } from "../config/constants";
 import type { HookEvent } from "../config/settings";
 import { modeReminder } from "../context/system-prompt";
 import { decide, ownFilePath, type PermissionContext } from "../permissions/engine";
+import { activeHistory, compactionMessage, estimateTokens, isOwnCompaction, renderTranscript, SUMMARY_SYSTEM } from "../session/compaction";
 import { danglingToolResults, type MessageParam } from "../session/store";
 import { toolKind, type AnyTool, type ToolContext, type ToolOutput, type ToolResultContent } from "../tools/types";
 import type { AgentEvent, PermissionAnswer, PermissionPrompt, ToolStatus, TurnEndReason } from "./events";
 
 type ToolUse = Anthropic.Beta.BetaToolUseBlock;
 type ToolResult = Anthropic.Beta.BetaToolResultBlockParam;
+
+/** The longest transcript sent to be summarised, and the shortest worth trying when the model refuses it as too long. */
+const MAX_SUMMARY_INPUT_CHARS = 240_000;
+const MIN_SUMMARY_INPUT_CHARS = 6_000;
 
 export const INTERRUPTED = "[interrupted by user]";
 /** For an exec tool stopped while it ran (a command, a text being sent): it may have acted before the stop. */
@@ -76,6 +82,8 @@ export interface AgentOptions {
   recordUsage?(entry: { model: string; usage: Message["usage"]; costUsd: number | undefined }): void;
   toolContext: Omit<ToolContext, "signal">;
   maxTurns?: number;
+  /** What the notice says when maxTurns is reached, after "Stopped after N steps."; print mode names its flag when unset. */
+  maxTurnsHint?: string;
   emit(event: AgentEvent): void;
   /** Hooks from settings and plugins; absent when none are configured. */
   hooks?: AgentHooks;
@@ -146,6 +154,12 @@ export class Agent {
   private changeRecorded = false;
   /** Set when a hook asked to stop the turn (`continue: false`). */
   private stopRequested: string | undefined;
+  /** The conversation's size at the last reply, as the provider counted it, and how many messages that covers. */
+  private measured: { tokens: number; messages: number } | undefined;
+  /** Where this turn's prompt is in `messages`: a summary made while it is worked on keeps it word for word. */
+  private promptAt: number | undefined;
+  /** Set when a summary failed: it isn't tried again at every step of this turn. */
+  private summaryFailed = false;
 
   constructor(
     private readonly opts: AgentOptions,
@@ -167,6 +181,11 @@ export class Agent {
 
   private async runTurn(prompt: string, signal: AbortSignal, attachments: Attachment[]): Promise<TurnEndReason> {
     try {
+      this.summaryFailed = false;
+      this.promptAt = undefined;
+      await this.closeDanglingCalls();
+      // Before the prompt is recorded, so the prompt itself is never summarised away.
+      await this.compactIfLong(signal);
       const blocked = await this.startUserTurn(prompt, signal, attachments);
       return blocked ?? (await this.loop(signal));
     } catch (err) {
@@ -185,9 +204,7 @@ export class Agent {
    * Returns "blocked" when a hook refused the prompt; otherwise undefined.
    */
   private async startUserTurn(prompt: string, signal: AbortSignal, attachments: Attachment[] = []): Promise<TurnEndReason | undefined> {
-    // A previous run may have ended with tool_use blocks that never got results; close them first.
-    const repair = danglingToolResults(this.messages);
-    if (repair) await this.push(repair);
+    await this.closeDanglingCalls();
     this.changeRecorded = false;
     this.stopRequested = undefined;
     let hookTexts: string[] = [];
@@ -220,6 +237,7 @@ export class Agent {
     content.push(...attachmentBlocks(attachments));
     // The API rejects an empty text block: a message of images alone has none.
     if (prompt || attachments.length === 0) content.push({ type: "text", text: prompt });
+    this.promptAt = this.messages.length;
     await this.push({ role: "user", content });
     return undefined;
   }
@@ -277,6 +295,77 @@ export class Agent {
     }
   }
 
+  /** A previous run may have ended with tool_use blocks that never got results. */
+  private async closeDanglingCalls(): Promise<void> {
+    const repair = danglingToolResults(this.messages);
+    if (repair) await this.push(repair);
+  }
+
+  private conversationTokens(): number {
+    const m = this.measured;
+    return m ? m.tokens + estimateTokens(this.messages.slice(m.messages)) : estimateTokens(activeHistory(this.messages));
+  }
+
+  /** Summarises the conversation once it is long, for a model whose provider doesn't. Never throws. */
+  private async compactIfLong(signal: AbortSignal): Promise<void> {
+    const limit = this.opts.model.compactAt?.(this.opts.config().model) ?? null;
+    if (limit === null || this.summaryFailed || signal.aborted || this.conversationTokens() < limit) return;
+    // When the instructions and tools alone are near the limit, a summary would free nothing and repeat at every step.
+    if (estimateTokens(this.messages.slice(this.messages.findLastIndex(isOwnCompaction) + 1)) < limit / 4) return;
+    if (!(await this.compact(this.messages, signal)) && !signal.aborted) {
+      this.summaryFailed = true;
+      this.emit({ type: "notice", level: "warn", text: "This conversation is getting long and couldn't be summarised; going on without." });
+    }
+  }
+
+  /**
+   * After the provider refused the conversation as too long: summarises all but a prompt nothing was done for yet.
+   * False when there is nothing left to shorten, or the summary failed.
+   */
+  private async compactOverflow(signal: AbortSignal): Promise<boolean> {
+    const earlier = this.promptAt === this.messages.length - 1 ? this.messages.slice(0, -1) : this.messages;
+    if (earlier.length === 0 || isOwnCompaction(earlier.at(-1)!)) return false;
+    return this.compact(earlier, signal);
+  }
+
+  /** Asks the model for a summary of `messages` and records it. A transcript that is itself too long is tried shorter. */
+  private async compact(messages: MessageParam[], signal: AbortSignal): Promise<boolean> {
+    const { model, effort, refusalFallback } = this.opts.config();
+    for (let chars = MAX_SUMMARY_INPUT_CHARS; chars >= MIN_SUMMARY_INPUT_CHARS; chars = Math.floor(chars / 2)) {
+      const transcript = renderTranscript(messages, chars);
+      try {
+        const message = await this.opts.model.send(
+          {
+            model,
+            effort,
+            refusalFallback,
+            system: SUMMARY_SYSTEM,
+            tools: [],
+            messages: [{ role: "user", content: [{ type: "text", text: `<transcript>\n${transcript}\n</transcript>\n\nSummarise this conversation.` }] }],
+          },
+          { onText: () => {}, onThinking: () => {} },
+          signal,
+        );
+        this.recordUsage(message, model);
+        // Cut off at the output limit: its end, the next steps, is missing. A shorter transcript gets a shorter summary.
+        if (message.stop_reason === "max_tokens") continue;
+        const summary = contentText(message.content.filter((b) => b.type === "text")).trim();
+        if (signal.aborted || !summary || message.stop_reason === "refusal") return false;
+        await this.push(compactionMessage(summary, this.promptAt === undefined ? undefined : this.messages.length - this.promptAt));
+        this.measured = undefined;
+        // The mode reminder may be in what was summarised: say it again at the next turn.
+        this.lastMode = undefined;
+        this.emit({ type: "notice", level: "info", text: "This conversation got long, so its earlier part was summarised." });
+        return true;
+      } catch (err) {
+        if (signal.aborted || !isContextOverflow(err)) return false;
+        // The next size must be smaller than what was just refused, not only than the limit.
+        chars = Math.min(chars, transcript.length);
+      }
+    }
+    return false;
+  }
+
   /** Appends to the in-memory history first; a failing session write is reported, never thrown. */
   private async push(message: MessageParam): Promise<void> {
     this.messages.push(message);
@@ -328,11 +417,14 @@ export class Agent {
     let turns = 0;
     let jsonRetries = 0;
     let stopContinues = 0;
+    let overflowed = false;
 
     while (true) {
       if (signal.aborted) return end("aborted");
       if (this.opts.maxTurns !== undefined && turns >= this.opts.maxTurns) {
-        emit({ type: "notice", level: "warn", text: `Stopped after ${this.opts.maxTurns} turn(s) (--max-turns).` });
+        const n = this.opts.maxTurns;
+        const hint = this.opts.maxTurnsHint;
+        emit({ type: "notice", level: "warn", text: hint ? `Stopped after ${n} step${n === 1 ? "" : "s"}. ${hint}` : `Stopped after ${n} turn(s) (--max-turns).` });
         return end("max_turns");
       }
       turns++;
@@ -357,11 +449,22 @@ export class Agent {
           signal,
         );
         jsonRetries = 0;
+        overflowed = false;
       } catch (err) {
         if (signal.aborted || err instanceof Anthropic.APIUserAbortError) return end("aborted");
         if (err instanceof Anthropic.APIError) {
           emit({ type: "notice", level: "error", text: describeError(err).message });
           return end("error");
+        }
+        if (this.opts.model.compactAt && isContextOverflow(err)) {
+          if (!overflowed && (await this.compactOverflow(signal))) {
+            overflowed = true;
+            turns--;
+            continue;
+          }
+          if (signal.aborted) return end("aborted");
+          emit({ type: "notice", level: "error", text: `The conversation no longer fits in the model's context. Start a new one with /clear. (${describeError(err).message})` });
+          return end("context_exceeded");
         }
         // The SDK reports an unparseable eager-streamed tool input as a bare AnthropicError
         // (not an APIError) with this message; other providers' adapters throw MalformedToolCallError.
@@ -382,6 +485,9 @@ export class Agent {
       this.recordUsage(message, cfg.model);
       // The API rejects an assistant message with no content, so an empty reply is not recorded.
       if (message.content.length > 0) await this.push({ role: "assistant", content: message.content });
+      const tokens = contextTokens(message.usage);
+      // A provider that reports no usage leaves the size to the estimate.
+      this.measured = tokens > 0 ? { tokens: tokens + message.usage.output_tokens, messages: this.messages.length } : undefined;
       emit({ type: "assistant", message });
       const toolUses = message.content.filter((b): b is ToolUse => b.type === "tool_use");
 
@@ -439,6 +545,7 @@ export class Agent {
         emit({ type: "notice", level: "warn", text: `A hook stopped the turn: ${this.stopRequested}` });
         return end("blocked");
       }
+      await this.compactIfLong(signal);
     }
   }
 

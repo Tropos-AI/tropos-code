@@ -158,7 +158,7 @@ A terminal session runs on its own; the dashboard, Telegram and scheduled jobs a
 background service. In each, a UI-free agent loop streams the model's answer, validates each tool call, checks it against the permission engine
 (or, in a chat, the autonomy level), runs read-only tools in parallel and edits and commands in order, and sends the
 results back until the model is done. Sessions are append-only JSONL under `~/.tropos/projects/`; long sessions on
-Anthropic models use server-side compaction.
+Anthropic models use server-side compaction, and Tropos summarises them itself on every other provider.
 
 <br>
 
@@ -186,10 +186,14 @@ You need [Bun](https://bun.sh) 1.4 or newer.
 bun install
 bun run build          # → dist/tcode, a single self-contained binary (dashboard included)
 bun run install:local  # → ~/.local/bin/tcode from your local build
-bun test               # unit, UI and end-to-end tests
+bun run test           # unit, UI and end-to-end tests
 ```
 
 How to work on the code and the dashboard, and how changes are reviewed: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Project health
+
+Current build/test/typecheck snapshot and known issues: [STATUS.md](STATUS.md). How the repo is laid out and how to build/test it: [docs/development.md](docs/development.md).
 
 <br>
 

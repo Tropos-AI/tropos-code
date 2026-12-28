@@ -2,6 +2,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AnthropicModel, type Message, type Model, type StreamHandlers, type TurnRequest } from "../api/model";
 import type { ProviderSetting } from "../config/settings";
+import { COMPACT_AT_TOKENS } from "../session/compaction";
 import { ChatCompletionsModel, listChatModels, type ChatEndpoint } from "./chat-model";
 import { ResponsesModel } from "./responses";
 import { readCredentials, removeApiKey, resolveApiKey, saveApiKey, type KeySource } from "./credentials";
@@ -141,6 +142,11 @@ export class ProviderRouter implements Model {
       return new ResponsesModel(this.endpoint(provider), opts, this.opts.fetch).send(req, handlers, signal);
     }
     return new ChatCompletionsModel(this.endpoint(provider), this.opts.fetch).send(req, handlers, signal);
+  }
+
+  /** The Anthropic API compacts long conversations itself (src/api/model.ts asks it to); for every other API the agent does. */
+  compactAt(model: string): number | null {
+    return parseModelId(model, this.providers).provider.api === "anthropic" ? null : COMPACT_AT_TOKENS;
   }
 
   /** The provider's model ids for the picker. */

@@ -40,10 +40,10 @@ export interface HeartbeatState {
 
 const statePath = (home: string): string => join(gatewayDir(home), "heartbeat.json");
 
-export async function readHeartbeatState(home: string): Promise<HeartbeatState> {
+export async function readHeartbeatState(home: string, now: Date = new Date()): Promise<HeartbeatState> {
   try {
     const raw = JSON.parse(await readFile(statePath(home), "utf8")) as { lastRunAt?: unknown; sent?: unknown };
-    const cutoff = Date.now() - 7 * DAY;
+    const cutoff = now.getTime() - 7 * DAY;
     const sent = Array.isArray(raw.sent) ? raw.sent.filter((t): t is number => typeof t === "number" && t >= cutoff) : [];
     return { ...(typeof raw.lastRunAt === "number" ? { lastRunAt: raw.lastRunAt } : {}), sent };
   } catch {
@@ -51,11 +51,11 @@ export async function readHeartbeatState(home: string): Promise<HeartbeatState> 
   }
 }
 
-export async function writeHeartbeatState(home: string, s: HeartbeatState): Promise<void> {
+export async function writeHeartbeatState(home: string, s: HeartbeatState, now: Date = new Date()): Promise<void> {
   const path = statePath(home);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${process.pid}.tmp`;
-  const cutoff = Date.now() - 7 * DAY;
+  const cutoff = now.getTime() - 7 * DAY;
   await writeFile(tmp, `${JSON.stringify({ ...s, sent: s.sent.filter((t) => t >= cutoff) })}\n`, { mode: 0o600 });
   await rename(tmp, path);
 }
@@ -213,13 +213,13 @@ export function createHeartbeatService(d: {
   const check = async (): Promise<void> => {
     const at = now();
     const config = await loadGatewayConfig(deps.home);
-    const state = await readHeartbeatState(deps.home);
+    const state = await readHeartbeatState(deps.home, at);
     if (heartbeatDue({ now: at, config: config.proactive, enabled: proactiveEnabled(config, d.telegramConnected()), state }) !== "run") return;
     const owner = await d.owner();
     if (!owner || owner.channel !== "telegram") return;
     // Recorded before the run: a model that keeps failing is tried again after `everyHours`, not at every tick.
     state.lastRunAt = at.getTime();
-    await writeHeartbeatState(deps.home, state);
+    await writeHeartbeatState(deps.home, state, at);
     const agentsMd = await readFile(workspaceFile(deps.home, "AGENTS.md"), "utf8").catch(() => "");
     const store = new CronStore(deps.home);
     const since = at.getTime() - DAY;
@@ -234,7 +234,7 @@ export function createHeartbeatService(d: {
     if (answer === null) return;
     await deps.deliver(ownerChat, `${HEARTBEAT_MARK}${answer}`);
     state.sent.push(at.getTime());
-    await writeHeartbeatState(deps.home, state);
+    await writeHeartbeatState(deps.home, state, at);
   };
 
   const tick = (): Promise<void> => {

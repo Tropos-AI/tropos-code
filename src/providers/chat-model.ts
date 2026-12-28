@@ -42,10 +42,23 @@ export class ProviderError extends Error {
     message: string,
     readonly status: number | null,
     readonly retryable: boolean,
+    /** What the provider itself said, without our words around it. */
+    readonly detail: string = message,
   ) {
     super(message);
     this.name = "ProviderError";
   }
+}
+
+const OVERFLOW =
+  /context.?(length|window|size)|maximum (prompt|context|number of tokens|input)|(prompt|input|messages?|conversation).{0,60}too (long|large|many tokens)|reduce the length|model token limit|range of input length/i;
+/** Refusals of one field, or of an image, that use the same words. */
+const NOT_OVERFLOW = /string too long|max_(completion_|output_)?tokens\W.{0,20}too large|image/i;
+
+/** A rejection that says the conversation is longer than the model takes. Providers word it differently, and few send a code. */
+export function isContextOverflow(err: unknown): boolean {
+  // null: reported inside a stream that had already started. 429 is a rate limit, however it is worded.
+  return err instanceof ProviderError && [null, 400, 413, 422].includes(err.status) && OVERFLOW.test(err.detail) && !NOT_OVERFLOW.test(err.detail);
 }
 
 const RETRIES = 2;
@@ -82,7 +95,7 @@ export function describeStatus(endpoint: Pick<ChatEndpoint, "name" | "keyHint">,
   if (status === 404) return new ProviderError(`${endpoint.name} does not know this model or endpoint (404): ${detail}`, status, false);
   if (status === 429) return new ProviderError(`Rate limited by ${endpoint.name}, even after retrying: ${detail}`, status, true);
   if (status >= 500) return new ProviderError(`${endpoint.name} is having trouble (${status}), even after retrying: ${detail}`, status, true);
-  return new ProviderError(`${endpoint.name} rejected the request (${status}): ${detail}`, status, false);
+  return new ProviderError(`${endpoint.name} rejected the request (${status}): ${detail}`, status, false, detail);
 }
 
 async function authHeaders(endpoint: ChatEndpoint): Promise<Record<string, string>> {

@@ -2,6 +2,7 @@
 import type { Message, Model, StreamHandlers, TurnRequest } from "../api/model";
 import type { Effort } from "../config/constants";
 import { clampEffort } from "./registry";
+import { activeHistory } from "../session/compaction";
 import type { MessageParam } from "../session/store";
 import { toolInputSchema } from "../tools/schema";
 import type { AnyTool } from "../tools/types";
@@ -36,7 +37,7 @@ type InputPart = { type: "input_text"; text: string } | { type: "input_image"; i
  */
 export function toResponsesInput(history: MessageParam[], opts: { images?: boolean } = {}): ResponsesInputItem[] {
   const items: ResponsesInputItem[] = [];
-  for (const message of history) {
+  for (const message of activeHistory(history)) {
     const blocks: Block[] = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
     const text: string[] = [];
     /** Set once the message has an image: its text then travels as parts around it. */

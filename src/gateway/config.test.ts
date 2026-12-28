@@ -138,6 +138,12 @@ describe("remoteAccess", () => {
   });
 });
 
+test("chat.maxSteps is unset by default and must be a positive whole number", async () => {
+  expect((await loadGatewayConfig(home)).chat.maxSteps).toBeUndefined();
+  await writeFile(gatewayConfigPath(home), JSON.stringify({ chat: { maxSteps: 0 } }));
+  await expect(loadGatewayConfig(home)).rejects.toThrow("chat.maxSteps");
+});
+
 describe("proactive and new-project settings", () => {
   test("proactive defaults; enabled unset follows Telegram", async () => {
     const c = await loadGatewayConfig(home);

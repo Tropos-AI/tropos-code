@@ -2,6 +2,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Message } from "../api/model";
 import { imageNote } from "../attachments/attachments";
+import { activeHistory } from "../session/compaction";
 import type { MessageParam } from "../session/store";
 import { toolInputSchema } from "../tools/schema";
 import type { AnyTool } from "../tools/types";
@@ -70,7 +71,7 @@ export function toChatMessages(
   opts: { keepReasoning?: boolean; reasoningField?: ReasoningField; images?: boolean } = {},
 ): ChatMessage[] {
   const out: ChatMessage[] = [{ role: "system", content: system }];
-  for (const message of history) {
+  for (const message of activeHistory(history)) {
     const blocks: Block[] = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
     if (message.role === "assistant") {
       const text: string[] = [];

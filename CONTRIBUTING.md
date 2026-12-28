@@ -14,7 +14,7 @@ You need [Bun](https://bun.sh) 1.4 or newer, git, and (for the grep tests to cov
 git clone https://github.com/Tropos-AI/tropos-code.git
 cd tropos-code
 bun install
-bun test
+bun run test
 ```
 
 Useful scripts (`package.json`):
@@ -22,7 +22,7 @@ Useful scripts (`package.json`):
 | Command | Does |
 |---|---|
 | `bun run dev -- -p "hello"` | Runs `tcode` from source; everything after `--` goes to `tcode` |
-| `bun test` | Unit, UI and end-to-end tests |
+| `bun run test` | Unit, UI and end-to-end tests |
 | `bun run typecheck` | TypeScript for the CLI and the web app |
 | `bun run test:coverage` | Tests with the coverage check |
 | `bun run build` | `dist/tcode`, a single self-contained binary with the dashboard built in |
@@ -85,7 +85,7 @@ TROPOS_HOME=/tmp/tropos-dev bun run dev -- dashboard --code   # a code to log in
    programs. If a change touches any of this, say so in the pull request.
 4. **Keep the user non-technical.** Everything should work without editing files: if you add a setting, add it to the
    dashboard (and, where it is safe, to what the agent can change for the user).
-5. **Verify.** `bun run typecheck` and `bun test` must pass, with no new warnings. CI runs both on Ubuntu and macOS,
+5. **Verify.** `bun run typecheck` and `bun run test` must pass, with no new warnings. CI runs both on Ubuntu and macOS,
    plus `shellcheck` on the shell scripts. If you change the dashboard, keep `web/e2e/screens.pw.ts` consistent.
 6. **Document.** Update the page in `docs/` that describes what you changed, and the README if it is a headline
    feature.

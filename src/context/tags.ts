@@ -24,6 +24,8 @@ const HARNESS_TAGS = [
   "delegations",
   "suggestions",
   "attachment",
+  "conversation-summary",
+  "current-request",
 ];
 const TAG = new RegExp(`<(?=\\s*\\/?\\s*(?:${HARNESS_TAGS.join("|")})(?![\\w-]))`, "gi");
 

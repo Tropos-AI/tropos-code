@@ -29,7 +29,12 @@ stronger model for a single task.
 
 Model lists aren't hard-coded: Tropos asks each provider for its current models.
 
-Anthropic models keep server-side compaction and prompt caching. Cost is shown for Anthropic models, and for
+Anthropic models keep server-side compaction and prompt caching. With any other provider Tropos summarises the earlier
+part of a long conversation itself, at about 100,000 tokens or when the model says the conversation is too long. The
+summary is one more request to the same model, and the full transcript stays on disk. A local server that silently
+cuts long prompts (Ollama's default context is small) gives Tropos no sign of it: raise its context length there.
+
+Cost is shown for Anthropic models, and for
 OpenRouter and xAI, which report it; elsewhere it shows as unknown (and `cost_usd` is `null` in JSON output).
 
 ## Connecting a provider

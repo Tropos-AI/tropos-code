@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import type { Effort } from "../config/constants";
+import { activeHistory } from "../session/compaction";
 import type { MessageParam } from "../session/store";
 import { toolInputSchema } from "../tools/schema";
 import type { AnyTool } from "../tools/types";
@@ -25,6 +26,8 @@ export interface StreamHandlers {
 
 export interface Model {
   send(req: TurnRequest, handlers: StreamHandlers, signal: AbortSignal): Promise<Message>;
+  /** Prompt tokens at which the agent summarises the conversation itself; null (or no method) when the provider compacts on its side. */
+  compactAt?(model: string): number | null;
 }
 
 export const MAX_TOKENS = 64_000;
@@ -47,10 +50,10 @@ export function toolToApi(tool: AnyTool): Anthropic.Beta.BetaTool {
 
 /**
  * Drops thinking blocks without a signature. Other providers' reasoning is kept in the session that
- * way, and the Messages API rejects it.
+ * way, and the Messages API rejects it. A summary Tropos made for another provider goes as plain text.
  */
 export function anthropicHistory(messages: MessageParam[]): MessageParam[] {
-  return messages.map((m) => {
+  return activeHistory(messages).map((m) => {
     if (typeof m.content === "string" || !m.content.some((b) => b.type === "thinking" && !b.signature)) return m;
     const content = m.content.filter((b) => !(b.type === "thinking" && !b.signature));
     return { ...m, content: content.length > 0 ? content : [{ type: "text", text: "(no reply)" }] };
